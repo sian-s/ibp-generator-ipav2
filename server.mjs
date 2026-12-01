@@ -1335,7 +1335,7 @@ async function callSapAiCore(system, userMsg) {
     headers,
     body: JSON.stringify({
       anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 4096,
+      max_tokens: 8192,
       system,
       messages: [{ role: 'user', content: userMsg }],
     }),
@@ -1814,7 +1814,12 @@ Rules: 2-4 product families representing REAL product lines. 3-8 locations (Plan
   const jsonStart = stripped.indexOf('{');
   const jsonEnd   = stripped.lastIndexOf('}');
   if (jsonStart === -1 || jsonEnd === -1) throw new Error(`AI did not return JSON. Response: ${text.slice(0, 200)}`);
-  return JSON.parse(stripped.slice(jsonStart, jsonEnd + 1));
+  // Repair common JSON issues: trailing commas before ] or }
+  const raw = stripped.slice(jsonStart, jsonEnd + 1)
+    .replace(/,\s*([}\]])/g, '$1')   // remove trailing commas
+    .replace(/([{,]\s*)(\w+)\s*:/g, (_, pre, key) => `${pre}"${key}":`) // unquoted keys (rare but safe)
+    .replace(/"([^"]*)":\s*,/g, '"$1": null,'); // empty values
+  return JSON.parse(raw);
 }
 
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
