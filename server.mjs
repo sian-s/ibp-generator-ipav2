@@ -421,7 +421,7 @@ function gen160SourceProductionHeader(locs, families, routing, leadTimes) {
   // CP1SOURCEPRODUCTION_TEMPLATE.csv — 25 columns
   const h = 'LOCID,PRDID,SOURCEID,CPPRODUCTIONLINE,MATTRSOURCEPRODUCTION,OUTPUTCOEFFICIENT,OUTPUTCOEFFICIENTTS,PBALANCERECEIPTSCOPE,PCAPACONSPOLICY,PDELIVERYTYPE,PFREEZEHORIZON,PINCLOTSIZE,PINVALID,PLEADTIME,PLEADTIMEVARIABILITY,PMAXLOTSIZE,PMINLOTSIZE,PPERIODSOFCOVERAGE,PRATIO,PRATIOTS,PREMSHELFLIFE,PRODUCTIONCOSTRATE,PROUNDING,PSHIPMENTFREQUENCY,SOURCETYPE';
   const rows = [];
-  const prodLt = Math.round(Number(leadTimes?.production) || 1);
+  const defaultLt = Math.max(1, Math.round(Number(leadTimes?.production) || 14));
   const plants = locs.filter(l => l.locType === 'P' || l.locType === 'Plant');
   const workLocs = plants.length ? plants : locs;
 
@@ -430,6 +430,8 @@ function gen160SourceProductionHeader(locs, families, routing, leadTimes) {
     for (const f of families) {
       for (const p of [...(f.fg || []), ...(f.semi || [])]) {
         if (!p.id) continue;
+        // Per-product lead time (from AI or QC/QA data) takes priority over default
+        const prodLt = Math.max(1, Math.round(Number(p.leadTimeDays) || defaultLt));
         const wc = '';
         const sid = sourceId(p.id, l.id);
         rows.push([l.id, p.id, sid, wc, '', '1', '', '', '', '', '', '', '', prodLt, '', '', '', '', '1', '', '', '', '', '', 'P'].join(','));
@@ -1787,12 +1789,13 @@ async function analyzeWithClaude(companyName, webInfo) {
 
 ${webCtx}
 
-Return exactly this JSON structure (no markdown):
+Return exactly this JSON structure (no markdown, no code fences, raw JSON only):
 {
   "company": { "name": "...", "industry": "...", "hq": { "country": "ISO2", "city": "...", "region": "EMEA|AMERICAS|APJ", "lat": 0.0, "lon": 0.0 } },
+  "leadTimes": { "production": 14, "outsourcing": 30, "distribution": 3 },
   "productFamilies": [
     { "id": "F100", "code": "FAMILY 100-PRODUCTNAME", "label": "Short Label", "icon": "emoji", "brand": "BRND100", "group": "GROUPNAME",
-      "fg": [{"id":"PRD-100","desc":"desc","abc":"A","plm":"EXISTING"},{"id":"PRD-110","desc":"desc","abc":"B","plm":"EXISTING"},{"id":"PRD-120","desc":"desc","abc":"C","plm":"EXISTING"}],
+      "fg": [{"id":"PRD-100","desc":"desc","abc":"A","plm":"EXISTING","leadTimeDays":14},{"id":"PRD-110","desc":"desc","abc":"B","plm":"EXISTING","leadTimeDays":14},{"id":"PRD-120","desc":"desc","abc":"C","plm":"EXISTING","leadTimeDays":21}],
       "semi": [{"id":"PRD-101-S"},{"id":"PRD-111-S"},{"id":"PRD-121-S"}],
       "raw": [{"id":"PRD-101-R"},{"id":"PRD-102-R"},{"id":"PRD-111-R"}] }
   ],
@@ -1804,10 +1807,14 @@ Return exactly this JSON structure (no markdown):
   ]
 }
 
-Rules: 2-4 product families representing REAL product lines. 3-8 locations (Plants locType=P, DCs locType=DC). 3-6 customers. Product IDs unique, use category prefix (e.g. FLOOR-100). Accurate lat/lon. Each product: uomId and productionLocationIds (only its appropriate plants).`);
+Rules: 2-4 product families representing REAL product lines. 3-8 locations (Plants locType=P, DCs locType=DC). 3-6 customers. Product IDs unique, use category prefix (e.g. FLOOR-100). Accurate lat/lon. Each product: uomId and productionLocationIds (only its appropriate plants). leadTimeDays = realistic calendar days from production start to shipment-ready (include manufacturing + QC/QA inspection). leadTimes.production = typical days for this industry.`);
   const text = (r.content?.[0]?.text || r.choices?.[0]?.message?.content || '').trim();
-  const m = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, text];
-  return JSON.parse(m[1]);
+  // Strip markdown code fences if present, then find outermost JSON object
+  const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+  const jsonStart = stripped.indexOf('{');
+  const jsonEnd   = stripped.lastIndexOf('}');
+  if (jsonStart === -1 || jsonEnd === -1) throw new Error(`AI did not return JSON. Response: ${text.slice(0, 200)}`);
+  return JSON.parse(stripped.slice(jsonStart, jsonEnd + 1));
 }
 
 // ─── HTTP Server ──────────────────────────────────────────────────────────────
